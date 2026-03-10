@@ -1,0 +1,170 @@
+---
+name: parallel-tasks
+description: >
+  拆解需求为并行任务队列。当用户提到"拆解需求"、"生成任务"、
+  "多agent并行"、"分配任务"、"初始化项目任务"时触发...
+---
+
+# Codex Multi-Agent 项目初始化 Skill
+
+## 工作流总览
+
+```
+用户描述需求 → 需求分析（用户确认）→ 任务拆解 → 生成任务文件
+```
+
+---
+
+## 阶段一：需求分析
+
+输出需求摘要，**等用户确认后再继续**：
+
+```
+- 项目目标：一句话描述
+- 核心功能：3-7 个主要功能模块
+- 技术栈：语言、框架、关键依赖
+- 排除范围：明确不做什么
+- 验收标准：整个项目完成的判断依据
+```
+
+---
+
+## 阶段二：任务拆解原则
+
+每个任务必须满足：
+- **单一职责**：一个任务只做一件事
+- **可独立执行**：不依赖任何未完成的任务
+- **粒度适中**：预计 1-4 小时，代码类不超过 300 行
+- **可验证**：有明确的完成判断标准
+
+拆解顺序（按依赖层次编号，被依赖的编号更小）：
+1. 项目脚手架 / 目录结构
+2. 数据模型 / 类型定义
+3. 基础工具 / 公共模块
+4. 核心业务逻辑（同层可并行）
+5. API / 接口层
+6. 测试
+7. 文档 / 配置
+
+---
+
+## 阶段三：生成任务文件
+
+在项目根目录的 `current_tasks/` 下生成 `T001.md`、`T002.md`……
+
+### 任务文件格式
+
+**第一行必须是状态行，格式固定，方便 grep 扫描：**
+
+```
+STATUS: TODO | ID: T001 | AGENT: none | 任务标题一句话描述
+```
+
+完整文件内容：
+
+```markdown
+STATUS: TODO | ID: T001 | AGENT: none | 任务标题一句话描述
+
+## 依赖任务
+无（或 T00X, T00Y 完成后才能开始）
+
+## 输出 / 交付物
+- `src/xxx/yyy.ts` - 描述
+- `src/xxx/yyy.test.ts` - 单元测试
+
+## 验收标准
+- [ ] 具体可执行的检查项
+- [ ] 具体可执行的检查项
+
+## 注意事项
+实现约束、禁止事项、推荐库等
+```
+
+### 生成后输出任务总览
+
+```
+已生成 N 个任务：
+
+grep "STATUS: TODO" current_tasks/*.md   # 查看所有待领取任务
+
+【无依赖，可立即并行】
+  T001 - xxx
+  T002 - xxx
+
+【依赖 T001】
+  T003 - xxx
+```
+
+---
+
+## Agent 操作协议
+
+### Step 1：扫描可用任务
+
+```bash
+# 一条命令看清所有任务状态
+grep "^STATUS:" current_tasks/*.md
+
+# 只看可领取的任务
+grep "STATUS: TODO" current_tasks/*.md
+```
+
+### Step 2：认领任务
+
+将任务文件第一行改为 IN_PROGRESS 并填入自己的标识，**立即 commit + push**。
+push 成功 = 抢锁成功；push 被拒（别的 agent 先推）= 重新 pull 后回 Step 1。
+
+```bash
+# 修改第一行，例如：
+# STATUS: IN_PROGRESS | ID: T003 | AGENT: agent-1 | 任务标题
+
+git add current_tasks/T003.md
+git commit -m "chore(T003): claim task [agent-1]"
+git push origin main
+# push 失败则：git pull --rebase，重新扫描任务
+```
+
+### Step 3：执行任务
+
+在项目目录内开发，参考任务文件的「输出/交付物」和「验收标准」，小步提交：
+
+```bash
+git add <相关文件>
+git commit -m "feat(T003): 实现xxx"
+```
+
+遇到阻塞：状态改为 `BLOCKED`，在文件末尾追加阻塞原因，push 后退出。
+
+### Step 4：完成任务
+
+```bash
+# 将第一行改为 DONE：
+# STATUS: DONE | ID: T003 | AGENT: agent-1 | 任务标题
+
+git add .
+git commit -m "feat(T003): 完成任务标题"
+git pull --rebase   # 同步其他 agent 的进度
+git push origin main
+```
+
+### Step 5：回到 Step 1，领取下一个任务
+
+---
+
+## 状态速查
+
+```bash
+grep "^STATUS:" current_tasks/*.md             # 全部状态
+grep "STATUS: TODO" current_tasks/*.md         # 待领取
+grep "STATUS: IN_PROGRESS" current_tasks/*.md  # 进行中
+grep "STATUS: DONE" current_tasks/*.md         # 已完成
+grep "STATUS: BLOCKED" current_tasks/*.md      # 阻塞中
+```
+
+## 状态流转
+
+```
+TODO → IN_PROGRESS → DONE
+            ↓
+         BLOCKED → (人工介入) → TODO
+```
